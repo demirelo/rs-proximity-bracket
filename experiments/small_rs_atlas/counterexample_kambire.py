@@ -65,7 +65,7 @@ from dataclasses import dataclass, asdict
 import numpy as np
 
 from ff import PrimeField, BinaryExtensionField, FiniteField, _divisors, is_prime
-from rs import (build_codeword_book, domain_subgroup, domain_random, dist_to_code,
+from rs import (build_codeword_book, domain_subgroup, domain_random, dist_to_code, line_distances,
                 min_distance, CodewordBook)
 from search_bad_lines import _max_common_agreement, _agreement_bits
 
@@ -178,10 +178,7 @@ def measure_line_on_domain(F: FiniteField, L: np.ndarray, k: int,
     g = monomial_eval(F, L, exp_g)
 
     # Exact distance for EVERY gamma in F (q distance computations).
-    dists = np.empty(F.q, dtype=np.int64)
-    for gg in range(F.q):
-        w = F.add_vec(f, F.mul_scalar_vec(gg, g))
-        dists[gg] = dist_to_code(book, w)
+    dists = line_distances(book, f, g)
 
     # Exact common agreement S* and the per-codeword max agreement of g alone
     # (the quantity that upper-bounds S* and certifies no-CA).
@@ -706,8 +703,7 @@ def _self_test():
           f"g max single-agreement={int(pop_g.max())} <= deg(g)={exp_g} OK")
 
     # Global close-count must be >= 2 (many close points) => genuine bad line.
-    dists = np.array([dist_to_code(book, F.add_vec(f, F.mul_scalar_vec(gg, g)))
-                      for gg in range(F.q)])
+    dists = line_distances(book, f, g)
     close = int((dists <= delta_n + 1e-9).sum())
     assert close >= 2, f"expected many close points, got {close}"
     print(f"  bad-line check: global close-count={close} (>=2), meaningful regime, "
@@ -720,8 +716,7 @@ def _self_test():
     fr = monomial_eval(F, Lr, exp_f)
     gr = monomial_eval(F, Lr, exp_g)
     bookr = build_codeword_book(F, Lr, k)
-    distsr = np.array([dist_to_code(bookr, F.add_vec(fr, F.mul_scalar_vec(gg, gr)))
-                       for gg in range(F.q)])
+    distsr = line_distances(bookr, fr, gr)
     close_r = int((distsr <= delta_n + 1e-9).sum())
     print(f"  random-domain control: same monomials close-count={close_r} "
           f"(vs smooth {close}); structure-specificity {'OK' if close_r < close else 'WEAK'}")
