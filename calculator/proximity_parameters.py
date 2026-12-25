@@ -37,6 +37,7 @@ proximity-gap *constants* live in ``bounds.py`` and are flagged ``VERIFY``.
 
 from __future__ import annotations
 
+import functools
 import math
 from fractions import Fraction
 from numbers import Rational
@@ -190,8 +191,18 @@ def qary_entropy_inverse(target: float, q: Number, lo: float = 0.0,
     if hi is None:
         hi = 1.0 - 1.0 / qi
     target = max(0.0, min(1.0, target))
+    return _qary_entropy_inverse(float(target), qi, float(lo), float(hi), int(iters))
+
+
+@functools.lru_cache(maxsize=4096)
+def _qary_entropy_inverse(target: float, qi: int, lo: float, hi: float, iters: int) -> float:
+    # Pure function of its arguments, so the cache returns the same float as a fresh run.
     for _ in range(iters):
         mid = (lo + hi) / 2
+        if mid == lo or mid == hi:
+            # Float bisection has converged: every later step sets lo or hi to the value it
+            # already has, so the remaining iterations cannot change the result.
+            break
         if qary_entropy(Fraction(mid).limit_denominator(10**12), qi) < target:
             lo = mid
         else:

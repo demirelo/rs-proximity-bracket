@@ -185,12 +185,52 @@ def build_codeword_book(F: FiniteField, L: np.ndarray, k: int,
 # ---------------------------------------------------------------------------
 # Exact distance and agreement computations.
 # ---------------------------------------------------------------------------
+def _as_book_dtype(w: np.ndarray, dtype) -> np.ndarray:
+    """`w` in the codeword storage dtype when every entry fits exactly, else `w` unchanged.
+
+    Comparing a uint8/uint16 codeword block against an int64 word makes numpy upcast the whole
+    block to int64 on every call. Equality is the same either way, so casting the short word
+    once is exact and much faster."""
+    dtype = np.dtype(dtype)
+    if dtype.kind == "u" and w.size and 0 <= int(w.min()) and int(w.max()) <= np.iinfo(dtype).max:
+        return w.astype(dtype)
+    return w
+
+
+def line_distances(book: CodewordBook, f: np.ndarray, g: np.ndarray) -> np.ndarray:
+    """Exact dist(f + gamma*g, C) for EVERY gamma in F, as an int64 array of length q.
+
+    Same numbers as `[dist_to_code(book, f + gamma*g) for gamma in F]`, in one pass over the
+    codewords instead of q passes. A codeword c agrees with f + gamma*g at position i where
+    g_i = 0 iff c_i = f_i (for every gamma), and where g_i != 0 iff gamma = (c_i - f_i) / g_i
+    (for exactly one gamma). So each codeword gives a histogram over gamma of its agreements, and
+    dist(f + gamma*g, C) = n - max over codewords of that histogram at gamma.
+    """
+    F, n, q = book.F, book.n, book.F.q
+    f = np.asarray(f, dtype=np.int64)
+    g = np.asarray(g, dtype=np.int64)
+    nz = g != 0
+    ginv = np.array([F.inv(int(x)) for x in g[nz]], dtype=np.int64)
+    best = np.zeros(q, dtype=np.int64)
+    rows_per_block = max(1, (1 << 22) // q)
+    for _, G in book.iter_chunks():
+        for r0 in range(0, G.shape[0], rows_per_block):
+            blk = np.asarray(G[r0:r0 + rows_per_block], dtype=np.int64)
+            rows = blk.shape[0]
+            fixed = np.count_nonzero(blk[:, ~nz] == f[None, ~nz], axis=1)        # (rows,)
+            gam = F.mul_vec(F.sub_vec(blk[:, nz], f[None, nz]), ginv[None, :])  # (rows, m)
+            idx = (np.arange(rows, dtype=np.int64)[:, None] * q + gam).ravel()
+            hist = np.bincount(idx, minlength=rows * q).reshape(rows, q)
+            np.maximum(best, (hist + fixed[:, None]).max(axis=0), out=best)
+    return n - best
+
+
 def dist_to_code(book: CodewordBook, w: np.ndarray) -> int:
     """Exact Hamming distance from word w to the code (min over all codewords)."""
     w = np.asarray(w, dtype=np.int64)
     best = book.n + 1
     for _, G in book.iter_chunks():
-        d = (G != w[None, :]).sum(axis=1)
+        d = np.count_nonzero(G != _as_book_dtype(w, G.dtype)[None, :], axis=1)
         m = int(d.min())
         if m < best:
             best = m
@@ -205,7 +245,7 @@ def nearest_codeword(book: CodewordBook, w: np.ndarray) -> tuple[int, np.ndarray
     best = book.n + 1
     best_cw = None
     for start, G in book.iter_chunks():
-        d = (G != w[None, :]).sum(axis=1)
+        d = np.count_nonzero(G != _as_book_dtype(w, G.dtype)[None, :], axis=1)
         j = int(d.argmin())
         if int(d[j]) < best:
             best = int(d[j])
